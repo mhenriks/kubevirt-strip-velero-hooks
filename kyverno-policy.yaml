@@ -1,0 +1,74 @@
+---
+# Policy 1: Admission control - strips hooks from new/updated pods
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: kubevirt-strip-velero-hooks-admission
+spec:
+  rules:
+    - name: remove-velero-hook-annotations
+      match:
+        resources:
+          kinds:
+            - Pod
+          # To limit to specific namespaces, uncomment one of the following:
+          # namespaces:
+          #   - production
+          #   - staging
+          # namespaceSelector:
+          #   matchLabels:
+          #     velero-hooks: strip
+          selector:
+            matchLabels:
+              kubevirt.io: virt-launcher
+      preconditions:
+        all:
+          - key: "{{ request.object.metadata.annotations || `{}` | length(@) }}"
+            operator: GreaterThan
+            value: 0
+      mutate:
+        foreach:
+          - list: "request.object.metadata.annotations || `{}` | keys(@)"
+            preconditions:
+              all:
+                - key: "{{ element }}"
+                  operator: Equals
+                  value: "*.hook.backup.velero.io/*"
+            patchesJson6902: |-
+              - op: remove
+                path: /metadata/annotations/{{ element | replace_all(@, '/', '~1') }}
+---
+# Policy 2: Mutate existing pods when this policy is applied/updated
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: kubevirt-strip-velero-hooks-reconcile
+spec:
+  mutateExistingOnPolicyUpdate: true
+  rules:
+    - name: remove-velero-hook-annotations
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      mutate:
+        targets:
+          - apiVersion: v1
+            kind: Pod
+            # To limit to specific namespaces, uncomment one of the following:
+            # namespace: production
+            # namespace: "production,staging"
+            selector:
+              matchLabels:
+                kubevirt.io: virt-launcher
+        foreach:
+          - list: "target.metadata.annotations || `{}` | keys(@)"
+            preconditions:
+              all:
+                - key: "{{ element }}"
+                  operator: Equals
+                  value: "*.hook.backup.velero.io/*"
+            patchesJson6902: |-
+              - op: remove
+                path: /metadata/annotations/{{ element | replace_all(@, '/', '~1') }}
